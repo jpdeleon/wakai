@@ -79,6 +79,49 @@ def _percentiles(samples):
     return {"median": float(p50), "lower": float(p16), "upper": float(p84)}
 
 
+def _convergence_diagnostics(sampler, niter):
+    """Basic MCMC health checks for the production chain: mean acceptance
+    fraction (emcee's own rule of thumb is that healthy sampling sits
+    around 0.2-0.5) and the integrated autocorrelation time tau (a chain
+    needs to run for >~50*tau samples per walker before tau -- and
+    therefore the posterior it's drawn from -- is a trustworthy estimate;
+    see emcee's own autocorrelation-time guidance). Neither NITER's fixed
+    length nor anything else here previously checked either of these before
+    the resulting samples were treated as a converged posterior and fed
+    into the age PDF and the joint combination.
+    """
+    acceptance_fraction = float(np.mean(sampler.acceptance_fraction))
+    try:
+        # quiet=True: return emcee's best estimate even when the chain is
+        # too short for it to be reliable (the default raises instead),
+        # since an unreliable-but-present tau is exactly what the
+        # niter-vs-50*tau check below needs to warn about.
+        max_tau = float(np.nanmax(sampler.get_autocorr_time(quiet=True)))
+    except Exception:  # noqa: BLE001 -- autocorrelation estimation can fail outright on pathological chains
+        max_tau = None
+
+    problems = []
+    if not (0.15 <= acceptance_fraction <= 0.6):
+        problems.append(
+            f"mean acceptance fraction ({acceptance_fraction:.2f}) is outside "
+            "the ~0.2-0.5 range emcee considers healthy"
+        )
+    if max_tau is not None and niter < 50 * max_tau:
+        problems.append(
+            f"chain length ({niter} steps) is less than 50x the estimated "
+            f"autocorrelation time ({max_tau:.1f} steps) -- samples may not "
+            "be independent enough for a reliable posterior shape"
+        )
+
+    return {
+        "acceptance_fraction": round(acceptance_fraction, 3),
+        "autocorr_time": round(max_tau, 1) if max_tau is not None else None,
+        "n_iter": niter,
+        "converged": len(problems) == 0,
+        "warning": "; ".join(problems) or None,
+    }
+
+
 def _run_mcmc(mod):
     """Drive emcee directly (mod.emcee_p0/mod.lnpost), mirroring
     StarModel.fit_mcmc_old's logic (initial burn -> reseed around the best
@@ -105,7 +148,7 @@ def _run_mcmc(mod):
     sampler.run_mcmc(state, NITER)
 
     mod._sampler = sampler
-    return sampler
+    return sampler, _convergence_diagnostics(sampler, NITER)
 
 
 def main():
@@ -159,7 +202,7 @@ def main():
     av_bounds = tuple(float(x) for x in (data.get("av_prior_bounds") or DEFAULT_AV_PRIOR_BOUNDS))
     mod.set_prior(age=FlatPrior(bounds=age_bounds), AV=FlatPrior(bounds=av_bounds))
 
-    _run_mcmc(mod)
+    _, convergence = _run_mcmc(mod)
 
     derived = mod.derived_samples
     age_myr = (10 ** derived["age"]) / 1e6
@@ -183,6 +226,7 @@ def main():
         "logg": _percentiles(derived["logg"]),
         "feh_derived": _percentiles(derived["feh"]),
         "used_inputs": used_inputs,
+        "convergence": convergence,
         "prior_bounds": {
             "age": list(age_bounds),
             "AV": list(av_bounds),

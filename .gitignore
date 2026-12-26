@@ -146,3 +146,26 @@ dmypy.json
 
 # Pyre type checker
 .pyre/
+
+# Generated plots and scratch outputs (plots belong in figures/)
+/*.png
+scripts/*.png
+scripts/*.pdf
+scripts/*.xlsx
+
+# Downloaded paper sources
+tex/
+
+# Other large files
+*.xlsx
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.npy
+*.npz
+*.pkl
+*.pickle
+*.csv.gz
+*.gz
+*.fits.gz

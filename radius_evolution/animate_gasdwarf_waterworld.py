@@ -14,6 +14,44 @@ once, so rendering each frame is cheap.
 Usage:
     python animate_gasdwarf_waterworld.py                 # default mp4 (gif fallback)
     python animate_gasdwarf_waterworld.py --gif --frames 50 --n 1500 --fps 12
+
+# Reproducing Rogers (2025), Figures 1 & 2
+
+**"On the road to the radius valley: distinguishing between gas dwarfs and water worlds with young transiting exoplanets"** (Rogers 2025, arXiv:2503.17364).
+
+This notebook re-implements the *simple semi-analytic radiative–convective model* of Section 2 and reproduces:
+
+* **Figure 1** — transit-radius evolution of a sub-Neptune envelope for different bulk mean molecular weights $\mu = 2.35, 5.0, 10, 18$ amu (fixed $5\,M_\oplus$ Earth-like core, $X\equiv M_{\rm env}/M_{\rm c}=0.01$, $T_{\rm eq}=800$ K).
+* **Figure 2** — radius evolution of **gas dwarfs** (H$_2$/He envelopes, $\mu=2.35$, Earth-like core) vs **water worlds** (steam envelopes, $\mu=18$, water-rich core) for core masses $4, 6, 8\,M_\oplus$.
+
+Radius decrease as a function of time is due to thermal cooling and contraction (no mass loss).
+
+## Model summary (Section 2)
+
+Adiabatic convective envelope density profile (Eq. 1):
+$$\rho(r)=\rho_{\rm rcb}\left[1+\nabla_{\rm ad}\frac{GM_{\rm c}}{c_{\rm s}^2 R_{\rm rcb}}\left(\frac{R_{\rm rcb}}{r}-1\right)\right]^{1/(\gamma-1)},\qquad \nabla_{\rm ad}=\frac{\gamma-1}{\gamma},\qquad c_{\rm s}^2=\frac{k_{\rm B}T_{\rm eq}}{\mu m_{\rm H}}$$
+with $T(r)=T_{\rm eq}\,[\,\cdot\,]$ (same bracket, power 1).
+
+Evolution ODEs (Eqs. 3–4), with no mass loss ($\dot M=0$, so $X$ constant):
+$$\frac{dM_{\rm env}}{dt}=-\dot M,\qquad \frac{dE_{\rm p}}{dt}=-L_{\rm rad}$$
+
+Radiative luminosity (Eq. 5):
+$$L_{\rm rad}=\frac{64\pi\,\nabla_{\rm ad}\,G M_{\rm p}\,\sigma T_{\rm eq}^4}{3\,c_{\rm s}^2\,\kappa_{\rm rcb}\,\rho_{\rm rcb}}$$
+
+Envelope mass (Eq. 6) and planet energy (Eq. 8):
+$$M_{\rm env}=\int_{R_{\rm c}}^{R_{\rm out}}4\pi r^2\rho\,dr,\quad E_{\rm p}=\int_{R_{\rm c}}^{R_{\rm out}}4\pi r^2\rho\left(\frac{k_{\rm B}T}{\mu m_{\rm H}(\gamma-1)}-\frac{GM_{\rm c}}{r}\right)dr+\frac{M_{\rm c}k_{\rm B}T_{\rm c}}{\mu_{\rm c}m_{\rm H}(\gamma_{\rm c}-1)}$$
+
+Isothermal scale height $H\propto 1/\mu$ (Eq. 12) is what makes low-$\mu$ gas dwarfs puffy at young ages.
+
+### Simplifications relative to the paper (clearly noted)
+Reproducing the paper *exactly* needs external tables that are not bundled here. This notebook substitutes tractable, physically faithful approximations:
+1. **Opacity** — a constant Rosseland mean $\kappa_{\rm rcb}$ (the paper interpolates Kempton et al. 2023 tables; its own Fig. 5 uses constant-$\kappa$ runs).
+2. **Core radius** — a simple $R_{\rm c}\propto M_{\rm c}^{0.27}$ scaling (paper uses Fortney et al. 2007 tables).
+3. **$T_{\rm eq}$** — held constant (paper folds in Johnstone et al. 2021 pre-main-sequence stellar dimming).
+4. **Initial condition** — set the cooling time $\tau_{\rm cool}\simeq|E_{\rm p}|/L_{\rm rad}$ equal to the start age (Eq. 10 spirit).
+5. **Transit radius** — isothermal atmosphere above $R_{\rm rcb}$ integrated to chord optical depth $\tau=1$ (Guillot 2010 style).
+
+These preserve the key physics and reproduce the *qualitative and semi-quantitative* trends of Figs. 1 & 2.
 """
 import os
 import csv

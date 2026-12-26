@@ -112,6 +112,10 @@ GAIA_DR3_EPOCH = Time(2016.0, format="jyear")
 #: Position cross-match search radius (astroquery.xmatch max_distance).
 POSITION_XMATCH_RADIUS = 5 * u.arcsec
 
+#: Fallback TAP service (Gaia DR3 mirror hosted by GAVO) used when the CDS
+#: XMatch service is unreachable.
+GAVO_TAP_URL = "https://dc.g-vo.org/tap"
+
 #: Per-catalog raw member-table column -> canonical name. pandas silently
 #: no-ops a rename key that isn't present in the frame, so these are kept
 #: catalog-specific (matching each Vizier table's real layout) rather than
@@ -404,6 +408,49 @@ def _crossmatch_gaiaDR3_by_id(
     return matches
 
 
+def _xmatch_gaiaDR3_via_gavo(tois: pd.DataFrame) -> pd.DataFrame:
+    """Nearest Gaia DR3 source per TOI via the GAVO TAP mirror.
+
+    Fallback for `_crossmatch_gaiaDR3_by_position` when CDS XMatch is down.
+    Uploads the epoch-propagated TOI positions and joins them against
+    ``gaia.dr3lite`` within `POSITION_XMATCH_RADIUS`. Unlike the XMatch
+    result, the output has no Gaia RV/Teff columns (``dr3lite`` omits them).
+
+    Parameters
+    ----------
+    tois : pd.DataFrame
+        TOI catalog with ``ra_deg_gaia_epoch``/``dec_deg_gaia_epoch`` columns
+        (see `_propagate_to_gaia_epoch`).
+
+    Returns
+    -------
+    pd.DataFrame
+        TOI rows with ``GaiaDR3`` and ``angDist`` (arcsec) columns; TOIs with
+        no match within the radius are dropped.
+    """
+    import pyvo  # local import: only needed on the fallback path
+
+    upload = Table.from_pandas(
+        tois[["TOI", "ra_deg_gaia_epoch", "dec_deg_gaia_epoch"]].rename(
+            columns={"ra_deg_gaia_epoch": "ra", "dec_deg_gaia_epoch": "dec"}
+        )
+    )
+    radius_deg = POSITION_XMATCH_RADIUS.to_value(u.deg)
+    query = f"""
+        SELECT t.toi, g.source_id,
+               DISTANCE(POINT(t.ra, t.dec), POINT(g.ra, g.dec)) * 3600 AS ang_arcsec
+        FROM TAP_UPLOAD.tois AS t
+        JOIN gaia.dr3lite AS g
+          ON 1 = CONTAINS(POINT(g.ra, g.dec), CIRCLE(t.ra, t.dec, {radius_deg}))
+    """
+    result = pyvo.dal.TAPService(GAVO_TAP_URL).run_async(query, uploads={"tois": upload}).to_table().to_pandas()
+    result.columns = [c.lower() for c in result.columns]
+    nearest = result.sort_values("ang_arcsec").drop_duplicates(subset="toi", keep="first")
+    nearest = nearest.rename(columns={"toi": "TOI", "source_id": "GaiaDR3", "ang_arcsec": "angDist"})
+    nearest["GaiaDR3"] = nearest["GaiaDR3"].astype("Int64")
+    return tois.merge(nearest, on="TOI", how="inner")
+
+
 def _crossmatch_gaiaDR3_by_position(
     clobber: bool = False,
     outdir: str = DATA_PATH,
@@ -447,19 +494,29 @@ def _crossmatch_gaiaDR3_by_position(
             f"Position cross-matching {len(tois)} TOIs against Gaia DR3 "
             f"(epoch-propagated to J2016.0, {POSITION_XMATCH_RADIUS} radius)"
         )
-    gaia_table = XMatch.query(
-        cat1=Table.from_pandas(tois),
-        cat2="vizier:I/355/gaiadr3",
-        max_distance=POSITION_XMATCH_RADIUS,
-        colRA1="ra_deg_gaia_epoch",
-        colDec1="dec_deg_gaia_epoch",
-    )
-
-    matches = gaia_table.to_pandas()
-    # Keep the nearest Gaia DR3 candidate (smallest angDist) per TOI instead
-    # of every candidate within the search radius.
-    matches = matches.sort_values("angDist").drop_duplicates(subset="TOI", keep="first").sort_index()
-    matches["GaiaDR3"] = matches["DR3Name"].apply(lambda x: int(x.split()[-1])).astype("Int64")
+    try:
+        gaia_table = XMatch.query(
+            cat1=Table.from_pandas(tois),
+            cat2="vizier:I/355/gaiadr3",
+            max_distance=POSITION_XMATCH_RADIUS,
+            colRA1="ra_deg_gaia_epoch",
+            colDec1="dec_deg_gaia_epoch",
+        )
+    except Exception as exc:  # CDS outage: ConnectTimeout, HTTP errors, ...
+        logger.warning(f"CDS XMatch failed ({type(exc).__name__}); falling back to GAVO TAP ({GAVO_TAP_URL})")
+        # GAVO's dr3lite lacks some sources XMatch finds, so keep every match
+        # already on disk and only query GAVO for TOIs that have none.
+        existing = pd.read_csv(fp, dtype={"GaiaDR3": "Int64"}) if fp.exists() else None
+        unmatched = tois if existing is None else tois[~tois["TOI"].isin(existing["TOI"])]
+        gavo = _xmatch_gaiaDR3_via_gavo(unmatched) if len(unmatched) else unmatched.iloc[:0]
+        logger.info(f"GAVO matched {len(gavo)} of {len(unmatched)} TOIs without an existing match")
+        matches = gavo if existing is None else pd.concat([existing, gavo], ignore_index=True)
+    else:
+        matches = gaia_table.to_pandas()
+        # Keep the nearest Gaia DR3 candidate (smallest angDist) per TOI instead
+        # of every candidate within the search radius.
+        matches = matches.sort_values("angDist").drop_duplicates(subset="TOI", keep="first").sort_index()
+        matches["GaiaDR3"] = matches["DR3Name"].apply(lambda x: int(x.split()[-1])).astype("Int64")
 
     Path(outdir).mkdir(parents=True, exist_ok=True)
     matches.to_csv(fp, index=False)

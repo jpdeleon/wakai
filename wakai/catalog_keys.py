@@ -45,6 +45,9 @@ VIZIER_KEYS_STAR_CATALOG = {
     "Buder2018": "J/MNRAS/478/4513", #The GALAH Survey: second data release
 }
 VIZIER_KEYS_AGE_CATALOG =  {
+    #Ensemble Kinematic Age Catalog of ~1.5 million stars
+    #
+    "Lu2026": "local", 
     # Gaia Galactic open clusters located within 1kpc
     "Alfonso2024": "J/A+A/689/A18",
     # Bayesian ages of local young stellar associations

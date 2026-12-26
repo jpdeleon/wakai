@@ -24,12 +24,25 @@ def main():
     Prot_err = data.get("prot_err", 0.01 * Prot)
     Teff_err = data.get("teff_err", 100)
 
-    age_grid = np.linspace(0, 2600, 500)
+    # gyro-interp's actual calibration ceiling is 4 Gyr (M67, its oldest
+    # reference cluster -- see gyro_age_posterior's own docstring), not
+    # 2600 Myr; 2600 Myr is merely the age of one of its *younger* reference
+    # clusters (NGC-6819/Rup-147). Querying only out to 2600 Myr made wakai's
+    # joint posterior (gui/joint-status.js multiplies this PDF against the
+    # other methods', zero-padded outside its support) force every age above
+    # 2600 Myr to exactly zero, 1.4 Gyr before gyro-interp's own stated
+    # validity limit. bounds_error='4gyrextrap' is the option gyro_age_
+    # posterior's docstring recommends for "non-biased uncertainties out to
+    # 4 Gyr" (the default '4gyrlimit' gives biased uncertainties near that
+    # edge instead).
+    AGE_GRID_CEILING_MYR = 4000
+    age_grid = np.linspace(0, AGE_GRID_CEILING_MYR, 500)
     age_posterior = gyro_age_posterior(
         Prot, Teff,
         Prot_err=Prot_err,
         Teff_err=Teff_err,
         age_grid=age_grid,
+        bounds_error='4gyrextrap',
         verbose=False
     )
 

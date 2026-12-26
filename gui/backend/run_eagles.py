@@ -18,6 +18,8 @@ import os
 from _stdio_guard import redirect_stdout_to_stderr
 REAL_STDOUT = redirect_stdout_to_stderr()
 
+from _density import log_age_density_to_myr_density
+
 # Computed relative to this file (sibling of the wakai repo root) rather than
 # hardcoded so this works from any checkout of the repo.
 WAKAI_REPO_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -85,13 +87,23 @@ def main():
             "eew": [round(float(x), 3) for x in model.get_eEWm(lteff_iso, iso_age_log).tolist()],
         }
 
+    # EAGLES's own posterior (`prob`/`lprob` in fit.py, normalized via a
+    # cumsum over the uniformly log-spaced lAges array -- see fit.py's
+    # bounds(), and its own plots' "P(log Age)" y-axis label) is a density
+    # per unit log10(Age/yr), not per unit linear age. Converting it to a
+    # Myr-axis density needs the log->linear Jacobian, not just relabeling
+    # the x-axis -- see _density.py's docstring for why skipping this
+    # biases the result toward old ages.
+    age_myr_grid, pdf_myr = log_age_density_to_myr_density(lAges, np.exp(lprob))
+
     output = {
         # Native EAGLES posterior: PDF over log10(Age/yr).
         "log_age_grid": [round(float(x), 6) for x in lAges.tolist()],
         "log_pdf": [round(float(x), 8) for x in np.exp(lprob).tolist()],
-        # Same posterior on a Myr age axis, for the shared ageGrid resampling.
-        "age_grid": [round(float(x), 6) for x in (10.0 ** (lAges - 6.0)).tolist()],
-        "pdf": [round(float(x), 8) for x in np.exp(lprob).tolist()],
+        # Same posterior, Jacobian-converted onto a Myr age axis, for the
+        # shared ageGrid resampling.
+        "age_grid": [round(float(x), 6) for x in age_myr_grid.tolist()],
+        "pdf": [round(float(x), 10) for x in pdf_myr.tolist()],
         "median_myr": _myr(median_log) if median_log is not None else None,
         "median_log_age": median_log,
         "peak_myr": _myr(peak_log) if peak_log is not None else None,
